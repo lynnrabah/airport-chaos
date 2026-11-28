@@ -4,8 +4,10 @@ import java.util.Random;
 //Timing experiments for the report (BENCHMARK command, or java -cp out Benchmarks).
 //Benchmarks measure SPEED; TestRunner checks CORRECTNESS.
 //All data is synthetic and built with a fixed seed (12345), so every run uses the same inputs.
-//Each time is the AVERAGE of several repeats, after one warm-up run that is thrown away
-//(the first run of Java code is slower because the JIT compiler has not optimized it yet).
+//Each time is the AVERAGE of several repeats, after warm-up runs that are thrown away
+//(the first runs of Java code are slower because the JIT compiler has not optimized it yet;
+//the warm-up lasts until the code has run at least 3 times and for up to 150 ms).
+//The experiments are named after the modules they test: A hashing, B BSTs, D sorting, F matrices.
 public class Benchmarks {
 
 	static final long SEED=12345;
@@ -94,9 +96,9 @@ public class Benchmarks {
 			s.append(bstRow(n,"sorted",sorted,repeats));
 			s.append(bstRow(n,"shuffled",shuffled,repeats));
 		}
-		s.append("Sorted input builds a chain (height = n), so search is O(n); shuffled input gives height ~ O(log n).\n");
-		s.append("Insert also runs the conflict check (RunwayBST.findConflicts), which visits every flight starting\n");
-		s.append("before the new one, so insertion grows like O(n) per flight in BOTH orders.\n");
+		s.append("Sorted input builds a chain (height = n), so search is O(n) per flight and insert-all is O(n^2);\n");
+		s.append("shuffled input gives height ~ O(log n), so search-all and insert-all are O(n log n).\n");
+		s.append("Insert includes the predecessor/successor conflict check, which costs one more O(h) walk per flight.\n");
 		return s.toString();
 	}
 
@@ -201,14 +203,14 @@ public class Benchmarks {
 	//------------------------------------------------------------------
 	public static String matrixBenchmark() {
 		StringBuilder s=new StringBuilder();
-		int repeats=10;
-		s.append("--- Module F: classical vs Strassen (").append(repeats).append(" repeats) ---\n");
+		s.append("--- Module F: classical vs Strassen (dense random matrices, entries 1..9; repeats: 10 for n<=128, 5 for n=256, 3 for n=512) ---\n");
 		s.append(String.format(Locale.ROOT,"%-6s %-16s %-24s %-22s %-8s%n","n","classical (ms)",
 			"Strassen cutoff "+MatrixOps.DEFAULT_CUTOFF+" (ms)","Strassen cutoff 1 (ms)","result"));
-		int[] sizes={32,64,128,256};
+		int[] sizes={16,32,64,128,256,512};
 		for (int n : sizes) {
-			final long[][] A=MatrixOps.randomMatrix(n,SEED+n,9);
-			final long[][] B=MatrixOps.randomMatrix(n,SEED+2*n,9);
+			int repeats=(n<=128) ? 10 : (n==256 ? 5 : 3);
+			final long[][] A=denseMatrix(n,SEED+n);
+			final long[][] B=denseMatrix(n,SEED+2*n);
 			long classical=timeNs(()->MatrixOps.classical(A,B),repeats);
 			long strassen=timeNs(()->MatrixOps.strassen(A,B,MatrixOps.DEFAULT_CUTOFF),repeats);
 			String pure="-";
@@ -224,14 +226,30 @@ public class Benchmarks {
 		return s.toString();
 	}
 
+	//Dense matrix: every entry is 1..9, so the classical algorithm's "skip zero" shortcut never helps it
+	private static long[][] denseMatrix(int n,long seed) {
+		Random rnd=new Random(seed);
+		long[][] m=new long[n][n];
+		for (int i=0;i<n;i++)
+			for (int j=0;j<n;j++)
+				m[i][j]=1+rnd.nextInt(9);
+		return m;
+	}
+
 	//------------------------------------------------------------------
 	//timing helper
 	//------------------------------------------------------------------
 
-	//Runs r once to warm up, then 'repeats' times, and returns the average time in nanoseconds.
+	//Warms up (at least 3 runs, up to 150 ms) so the JIT compiler has optimized the code, then runs it
+	//'repeats' times and returns the average time in nanoseconds.
 	//A Runnable is just "a piece of code passed as a value": ()->{ ... } is the code to time.
 	private static long timeNs(Runnable r,int repeats) {
-		r.run();
+		long warmStart=System.nanoTime();
+		int warm=0;
+		while (warm<3 || (System.nanoTime()-warmStart<150_000_000L && warm<50)) {
+			r.run();
+			warm++;
+		}
 		long total=0;
 		for (int i=0;i<repeats;i++) {
 			long start=System.nanoTime();

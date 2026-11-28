@@ -28,7 +28,7 @@ public class CommandProcessor {
         return """
             Commands:
               LOAD <file>
-              LIST_RUNWAY <R1..R5>
+              LIST_RUNWAY <runway>
               FIND <flight_id>
               ADD <id> <airline> <origin> <dest> <runway> "<start>" "<end>" <priority>
               CANCEL <flight_id>
@@ -39,6 +39,7 @@ public class CommandProcessor {
               MASS_CANCEL "<from>" "<to>"
               SORT_PRIORITY
               SORT_ID
+              SORT_DEMO
               ANALYZE
               BENCHMARK
               STATS
@@ -47,11 +48,15 @@ public class CommandProcessor {
               MATRIX
               PERFECT_HASH
 
+            Runways are named R<number> (R1..R5 in the official file).
+            TRACE ON shows BST paths and predecessor/successor checks,
+            hash probe sequences and sorting passes.
+
             Times are written in quotes as "YYYY-MM-DD HH:MM".
             Example: "2026-11-27 09:00".
 
             Run LOAD <file> first.
-            Every command except LOAD, HELP and TRACE
+            Every command except LOAD, HELP, TRACE and SORT_DEMO
             requires a loaded file.
             """;
     }
@@ -131,7 +136,7 @@ public class CommandProcessor {
 
     public String doListRunway(ArrayList<String> tokenized) {
         if (tokenized.size() != 2)
-            return "ERROR: Usage: LIST_RUNWAY <R1..R5>";
+            return "ERROR: Usage: LIST_RUNWAY <runway>";
 
         String runway =
             tokenized.get(1).toUpperCase(Locale.ROOT);
@@ -210,6 +215,14 @@ public class CommandProcessor {
 
             s.append("\nLookup probes: ")
              .append(registry.lastProbes);
+
+            s.append("\nProbe sequence: ")
+             .append(registry.lastPath);
+
+            if (f != null && f.isActive()) {
+                // prints the BST search path of this flight in its runway tree
+                sched.getRunway(f.runway).search(f);
+            }
         }
 
         return s.toString();
@@ -432,6 +445,17 @@ public class CommandProcessor {
     }
 
     // --------------------------------------------------
+    // SORT_DEMO (extra): stability example
+    // --------------------------------------------------
+
+    public String doSortDemo(ArrayList<String> tokenized) {
+        if (tokenized.size() != 1)
+            return "ERROR: Usage: SORT_DEMO";
+
+        return SortUtil.stabilityDemo();
+    }
+
+    // --------------------------------------------------
     // ANALYZE
     // --------------------------------------------------
 
@@ -455,11 +479,23 @@ public class CommandProcessor {
             }
         }
 
+        long latest = all.get(0).originalStart;
+
+        for (Flight f : all) {
+            if (f.originalStart > latest) {
+                latest = f.originalStart;
+            }
+        }
+
         long dayStart = earliest - Math.floorMod(earliest, 1440L);
 
-        // Create 288 five-minute buckets.
+        // 288 five-minute buckets per simulation day (one day for the official file,
+        // more if another CSV spans several days).
+        int days = (int) ((latest - dayStart) / 1440L) + 1;
+
         long[] buckets =
-            DisruptionAnalyzer.buildBuckets(all, dayStart);
+            DisruptionAnalyzer.buildBuckets(all, dayStart,
+                days * DisruptionAnalyzer.BUCKETS_PER_DAY);
 
         // Divide-and-conquer solution.
         long t1 = System.nanoTime();
@@ -481,11 +517,16 @@ public class CommandProcessor {
 
         s.append("Date: ")
          .append(TimeUtil.format(dayStart).substring(0, 10))
-         .append("\n");
+         .append(days > 1 ? " (+" + (days - 1) + " more day(s))" : "")
+         .append(" | buckets: ").append(buckets.length)
+         .append(" of 5 minutes\n");
 
         if (result.sum == 0) {
             s.append("No delayed or cancelled flights ")
-             .append("in the analyzed day.\n");
+             .append("in the analyzed period (all-zero array: sum 0, ")
+             .append("range reported as bucket [")
+             .append(result.left).append("..").append(result.right)
+             .append("], meaning no disruption).\n");
         } else {
             int left = result.left;
             int right = result.right;
@@ -503,6 +544,12 @@ public class CommandProcessor {
             long to = dayStart + (right + 1) * 5L;
 
             s.append("Maximum disruption window:\n");
+
+            s.append("Bucket indices: ")
+             .append(left).append(" .. ").append(right)
+             .append("  (raw divide-and-conquer range ")
+             .append(result.left).append(" .. ").append(result.right)
+             .append(", empty edge buckets trimmed)\n");
 
             s.append("From: ")
              .append(TimeUtil.format(from)).append("\n");
@@ -724,6 +771,7 @@ public class CommandProcessor {
             if (!command.equals("LOAD")
                     && !command.equals("HELP")
                     && !command.equals("TRACE")
+                    && !command.equals("SORT_DEMO")
                     && !loaded) {
 
                 return "ERROR: run LOAD <file> first.";
@@ -765,6 +813,9 @@ public class CommandProcessor {
 
                 case "SORT_ID":
                     return doSortId(tokenized);
+
+                case "SORT_DEMO":
+                    return doSortDemo(tokenized);
 
                 case "ANALYZE":
                     return doAnalyze(tokenized);

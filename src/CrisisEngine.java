@@ -78,7 +78,7 @@ public class CrisisEngine {
             if (delay > MAX_DELAY_MINUTES) {
                 f.status = "CANCELLED";                         // stays out of the BST, kept in the registry
                 report.cancelled++;
-                report.lines.add(oldText + "  ->  CANCELLED (would need +" + delay + " min > "
+                report.lines.add(oldText + "  ->  status=CANCELLED (would need +" + delay + " min > "
                         + MAX_DELAY_MINUTES + ")");
             } else {
                 f.start = slot;                                 // safe: the flight is outside the tree
@@ -88,7 +88,7 @@ public class CrisisEngine {
                 report.delayed++;
                 report.totalDelayMinutes += delay;
                 report.lines.add(oldText + "  ->  " + TimeUtil.format(f.start) + " - "
-                        + TimeUtil.format(f.end) + "  DELAYED (+" + delay + " min)");
+                        + TimeUtil.format(f.end) + "  status=DELAYED (+" + delay + " min)");
             }
         }
         report.affected = affected.size();
@@ -146,6 +146,8 @@ public class CrisisEngine {
             report.notes.add("Requested interval is conflict-free.");
             if (sched.addFlight(f, msg)) {
                 report.notes.add("Inserted " + f.flightId + " at the requested time.");
+                report.lines.add(f.flightId + " [" + f.runway + ", P" + f.priority + "] inserted "
+                        + TimeUtil.format(f.start) + " - " + TimeUtil.format(f.end) + "  status=" + f.status);
             } else {
                 report.notes.add("ERROR: insertion failed: " + msg);
             }
@@ -156,8 +158,8 @@ public class CrisisEngine {
         report.notes.add("Requested interval CONFLICTS with " + conflicts.size() + " flight(s).");
         for (Flight c : conflicts) {
             report.conflicts.add(c.flightId);
-            report.lines.add("conflict: " + c.flightId + " " + TimeUtil.format(c.start)
-                    + " - " + TimeUtil.format(c.end));
+            report.lines.add("conflict: " + c.flightId + " [" + f.runway + ", P" + c.priority + "] "
+                    + TimeUtil.format(c.start) + " - " + TimeUtil.format(c.end) + "  status=" + c.status);
         }
         long duration = f.duration();
         long slot = sched.earliestFreeSlot(f.runway, f.start + Scheduler.STEP_MINUTES, duration);
@@ -170,6 +172,10 @@ public class CrisisEngine {
                 slot, slot + duration, f.priority);
         if (sched.addFlight(placed, msg)) {
             report.notes.add("Inserted " + placed.flightId + " at the offered slot.");
+            report.lines.add(placed.flightId + " [" + placed.runway + ", P" + placed.priority + "] requested "
+                    + TimeUtil.format(f.start) + " - " + TimeUtil.format(f.end) + "  ->  inserted "
+                    + TimeUtil.format(placed.start) + " - " + TimeUtil.format(placed.end)
+                    + "  status=" + placed.status);
         } else {
             report.notes.add("ERROR: insertion at the offered slot failed: " + msg);
         }
@@ -191,15 +197,15 @@ public class CrisisEngine {
         CrisisReport report = new CrisisReport("MASS_CANCEL [" + TimeUtil.format(from)
                 + ", " + TimeUtil.format(to) + ")");
 
-        for (int i = 0; i < Scheduler.RUNWAY_NAMES.length; i++) {
+        for (int i = 0; i < sched.runwayCount(); i++) {
             // rangeSearch returns a separate list, so cancelling (which edits the tree) is safe.
             List<Flight> inWindow = sched.getRunway(i).rangeSearch(from, to);
             for (Flight f : inWindow) {
-                String oldText = f.flightId + " [" + Scheduler.RUNWAY_NAMES[i] + ", P" + f.priority + "] "
+                String oldText = f.flightId + " [" + sched.runwayName(i) + ", P" + f.priority + "] "
                         + TimeUtil.format(f.start) + " - " + TimeUtil.format(f.end);
                 if (sched.cancelFlight(f.flightId)) {
                     report.cancelled++;
-                    report.lines.add(oldText + "  ->  CANCELLED");
+                    report.lines.add(oldText + "  ->  status=CANCELLED");
                 }
             }
         }

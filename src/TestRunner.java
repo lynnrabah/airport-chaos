@@ -1,5 +1,7 @@
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.PrintStream;
 import java.io.PrintWriter;
 import java.util.ArrayList;
 import java.util.List;
@@ -44,7 +46,15 @@ public class TestRunner {
 		"22 Strassen = classical on odd and even sizes",
 		"23 Perfect hashing: present found, absent rejected",
 		"24 Registry and BSTs stay consistent after updates",
-		"25 Official CSV loads cleanly (if data/airport_flights.csv exists)"
+		"25 Official CSV loads cleanly (if data/airport_flights.csv exists)",
+		"26 BST predecessor/successor conflict check = naive scan (random queries)",
+		"27 BST conflict check visits at most 2h nodes (O(h))",
+		"28 Runways are not hardcoded (R7, R12 from a CSV)",
+		"29 Hash: tombstones count toward resize, universal (a,b) valid",
+		"30 TRACE shows BST neighbours, hash probes and sorting passes",
+		"31 ANALYZE: multi-day buckets, D&C = brute force",
+		"32 Stability example (SORT_DEMO)",
+		"33 Fresh-load regression of scenarios A, B, C on the official CSV"
 	};
 
 	public static void main(String[] args) {
@@ -91,6 +101,14 @@ public class TestRunner {
 			case 23: testPerfectHash(); break;
 			case 24: testConsistency(); break;
 			case 25: testOfficialCsv(); break;
+			case 26: testNeighbourConflictCheck(); break;
+			case 27: testNeighbourCost(); break;
+			case 28: testDynamicRunways(); break;
+			case 29: testHashTombstoneResize(); break;
+			case 30: testTraceOutput(); break;
+			case 31: testAnalyzeMultiDay(); break;
+			case 32: testStabilityDemo(); break;
+			case 33: testScenarioRegression(); break;
 		}
 	}
 
@@ -227,7 +245,7 @@ public class TestRunner {
 		rows.add("G1,TS,BEY,CDG,R1,2026-11-27 09:00,2026-11-27 09:05,1,SCHEDULED");
 		rows.add("G2,TS,BEY,CDG,R2,2026-11-27 09:00,2026-11-27 09:05,2,SCHEDULED");
 		rows.add("");                                                                   //blank: ignored, no error
-		rows.add("B1,TS,BEY,CDG,R9,2026-11-27 09:00,2026-11-27 09:05,1,SCHEDULED");    //bad runway
+		rows.add("B1,TS,BEY,CDG,Z9,2026-11-27 09:00,2026-11-27 09:05,1,SCHEDULED");    //bad runway (not R + number)
 		rows.add("B2,TS,BEY,CDG,R1,2026-11-27 10:00,2026-11-27 10:05,4,SCHEDULED");    //bad priority
 		rows.add("B3,TS,BEY,CDG,R1,2026-02-30 10:00,2026-02-30 10:05,1,SCHEDULED");    //impossible date
 		rows.add("B4,TS,BEY,CDG,R1,2026-11-27 11:05,2026-11-27 11:00,1,SCHEDULED");    //start after end
@@ -598,7 +616,7 @@ public class TestRunner {
 		check("exactly the flights starting in the window are CANCELLED",rightOnes);
 		check("a flight starting exactly at 'to' is NOT cancelled (half-open window)",boundary);
 		int inTrees=0;
-		for (int i=0;i<5;i++) {
+		for (int i=0;i<s.runwayCount();i++) {
 			inTrees+=s.getRunway(i).size();
 		}
 		check("cancelled flights left the trees",inTrees==all.length-rep.cancelled);
@@ -623,7 +641,7 @@ public class TestRunner {
 		}
 		check("every flight is SCHEDULED at its original time again",allScheduled);
 		int inTrees=0;
-		for (int i=0;i<5;i++) {
+		for (int i=0;i<s.runwayCount();i++) {
 			inTrees+=s.getRunway(i).size();
 		}
 		check("all flights back in the trees",inTrees==n2);
@@ -767,20 +785,20 @@ public class TestRunner {
 		Flight[] all=s.getRegistry().liveFlights();
 		boolean treesOk=true;
 		boolean registryOk=true;
-		for (int r=0;r<5;r++) {
+		for (int r=0;r<s.runwayCount();r++) {
 			RunwayBST bst=s.getRunway(r);
 			List<Flight> inorder=bst.inorder();
 			if (!sortedByKey(inorder) || !noOverlaps(inorder)) treesOk=false;
 			int activeHere=0;
 			for (Flight f : all) {
-				if (f.isActive() && f.runway.equals(Scheduler.RUNWAY_NAMES[r])) {
+				if (f.isActive() && f.runway.equals(s.runwayName(r))) {
 					activeHere++;
 					if (bst.search(f)==null) registryOk=false;     //active in registry -> must be in its tree
 				}
 			}
 			if (activeHere!=bst.size()) registryOk=false;
 			for (Flight f : inorder) {
-				if (!f.isActive() || s.getRegistry().find(f.flightId)!=f || !f.runway.equals(Scheduler.RUNWAY_NAMES[r])) {
+				if (!f.isActive() || s.getRegistry().find(f.flightId)!=f || !f.runway.equals(s.runwayName(r))) {
 					registryOk=false;                              //in a tree -> active, same object in registry, right runway
 				}
 			}
@@ -802,11 +820,284 @@ public class TestRunner {
 		check("official CSV: flights loaded",n>0 && n==s.getRegistry().size);
 		int inTrees=0;
 		boolean clean=true;
-		for (int i=0;i<5;i++) {
+		for (int i=0;i<s.runwayCount();i++) {
 			inTrees+=s.getRunway(i).size();
 			if (!noOverlaps(s.getRunway(i).inorder())) clean=false;
 		}
 		check("official CSV: every flight is in a tree",inTrees==n);
 		check("official CSV: no overlaps on any runway",clean);
+	}
+
+	//------------------------------------------------------------------
+	//tests 26-33 (added for the final version)
+	//------------------------------------------------------------------
+
+	//builds a conflict-free tree of n flights inserted in SHUFFLED order; random lengths 5..25 and gaps 0..15
+	static RunwayBST randomTree(int n,Random rnd,ArrayList<Flight> keep) {
+		ArrayList<Flight> all=new ArrayList<Flight>();
+		long clock=t("00:00");
+		for (int i=0;i<n;i++) {
+			long len=5+rnd.nextInt(21);
+			clock+=rnd.nextInt(16);
+			all.add(new Flight("Q"+i,"TS","BEY","CDG","R1",clock,clock+len,1));
+			clock+=len;
+		}
+		keep.addAll(all);
+		for (int i=all.size()-1;i>0;i--) {          //Fisher-Yates
+			int j=rnd.nextInt(i+1);
+			Flight tmp=all.get(i);
+			all.set(i,all.get(j));
+			all.set(j,tmp);
+		}
+		RunwayBST bst=new RunwayBST("R1");
+		for (Flight f : all) {
+			bst.insert(f);
+		}
+		return bst;
+	}
+
+	static void testNeighbourConflictCheck() {
+		Random rnd=new Random(12345);
+		ArrayList<Flight> ordered=new ArrayList<Flight>();
+		RunwayBST bst=randomTree(300,rnd,ordered);
+		long lo=ordered.get(0).start-30;
+		long hi=ordered.get(ordered.size()-1).end+30;
+		boolean flagOk=true;
+		boolean listOk=true;
+		for (int q=0;q<3000;q++) {
+			long s=lo+(long) (rnd.nextDouble()*(hi-lo));
+			long e=s+1+rnd.nextInt(60);
+			ArrayList<String> naive=new ArrayList<String>();
+			for (Flight f : ordered) {
+				if (f.start<e && f.end>s) naive.add(f.flightId);   //textbook overlap test on every flight
+			}
+			ArrayList<Flight> fast=bst.findConflicts(s,e);
+			if (bst.hasConflict(s,e)!=!naive.isEmpty()) flagOk=false;
+			if (fast.size()!=naive.size()) listOk=false;
+			else for (int i=0;i<naive.size();i++) if (!fast.get(i).flightId.equals(naive.get(i))) listOk=false;
+		}
+		check("3000 random queries: hasConflict = naive scan",flagOk);
+		check("3000 random queries: conflict list (IDs, time order) = naive scan",listOk);
+		//boundaries
+		Flight first=ordered.get(0);
+		check("interval ending exactly at the first start is free",!bst.hasConflict(first.start-10,first.start));
+		check("interval starting exactly at the last end is free",!bst.hasConflict(ordered.get(ordered.size()-1).end,ordered.get(ordered.size()-1).end+5));
+		boolean threw=false;
+		try { bst.hasConflict(10,10); } catch (IllegalArgumentException ex) { threw=true; }
+		check("empty interval is rejected",threw);
+	}
+
+	static void testNeighbourCost() {
+		Random rnd=new Random(777);
+		ArrayList<Flight> keep=new ArrayList<Flight>();
+		RunwayBST bst=randomTree(1000,rnd,keep);
+		int h=bst.height();
+		boolean bound=true;
+		long worst=0;
+		for (int q=0;q<500;q++) {
+			long s=keep.get(rnd.nextInt(keep.size())).start+rnd.nextInt(10)-3;
+			bst.hasConflict(s,s+5);
+			if (bst.lastVisited>worst) worst=bst.lastVisited;
+			if (bst.lastVisited>2L*h) bound=false;     //one walk for the predecessor + one for the successor
+		}
+		check("conflict check visits at most 2*height nodes (height "+h+", worst "+worst+")",bound);
+		check("shuffled tree: far fewer visits than the 1000 nodes a full scan needs",worst<200);
+
+		//a chain (sorted insertion): the same bound holds, and it is O(n): the worst case of an unbalanced tree
+		RunwayBST chain=new RunwayBST("R1");
+		for (int i=0;i<200;i++) chain.insert(new Flight("C"+i,"TS","BEY","CDG","R1",i*10L,i*10L+5,1));
+		chain.hasConflict(1995,2000);
+		check("sorted insertion gives a chain of height 200",chain.height()==200);
+		check("chain: visits <= 2*height (O(n) worst case)",chain.lastVisited<=400 && chain.lastVisited>=200);
+	}
+
+	static void testDynamicRunways() throws IOException {
+		List<String> rows=new ArrayList<String>();
+		rows.add(row("A1","BEY","CDG","R1",t("09:00"),t("09:05"),1));
+		rows.add(row("A7","BEY","CDG","R7",t("09:00"),t("09:05"),1));
+		rows.add(row("A7b","BEY","CDG","R7",t("09:10"),t("09:15"),2));
+		rows.add(row("A12","BEY","CDG","R12",t("09:02"),t("09:07"),3));
+		rows.add("BAD,TS,BEY,CDG,RX,2026-11-27 10:00,2026-11-27 10:05,1,SCHEDULED");
+		Scheduler s=new Scheduler();
+		List<String> errors=new ArrayList<String>();
+		int loaded=s.load(writeCsv(rows),errors);
+		check("4 flights loaded, runway 'RX' rejected",loaded==4 && errors.size()==1);
+		check("runways R1..R5 plus R7 and R12",s.runwayCount()==7);
+		check("runways kept in numeric order",s.runwayName(5).equals("R7") && s.runwayName(6).equals("R12"));
+		check("R7 tree holds its 2 flights",s.getRunway("R7").size()==2);
+		CrisisEngine crisis=new CrisisEngine(s);
+		CrisisReport rep=crisis.runwayClosure("R7",t("09:00"),t("09:20"));
+		check("closure on R7 affects its 2 flights",rep.affected==2);
+		CrisisReport mc=crisis.massCancel(t("09:00"),t("09:05"));
+		check("mass cancel reaches R12 and R1",mc.cancelled>=2);
+		check("ADD on an unknown runway is refused with a clear message",
+			!s.addFlight(flight("Z1","R9","09:00","09:05",1),new StringBuilder()));
+		boolean threw=false;
+		try { s.runwayIndex("R9"); } catch (IllegalArgumentException ex) { threw=ex.getMessage().contains("available"); }
+		check("unknown runway error lists the available runways",threw);
+		//a load without R7 resets the runway list
+		s.load(writeCsv(standardRows()),new ArrayList<String>());
+		check("reload resets to R1..R5",s.runwayCount()==5);
+	}
+
+	static void testHashTombstoneResize() {
+		FlightRegistry reg=new FlightRegistry(16);
+		boolean usedOk=true;
+		for (int i=0;i<3000;i++) {                   //churn: insert one flight, delete the one inserted 3 steps ago
+			reg.insert(new Flight("W"+i,"TS","BEY","CDG","R1",i*10L,i*10L+5,1));
+			if (i>=3) reg.delete("W"+(i-3));
+			if (reg.usedFactor()>0.5) usedOk=false;
+		}
+		check("(live + tombstones)/m never stays above 0.5",usedOk);
+		check("table stays small under churn (cleaned at the same size), m="+reg.m,reg.m<=64);
+		boolean found=reg.find("W2999")!=null && reg.find("W2998")!=null && reg.find("W2997")!=null && reg.find("W2996")==null;
+		check("the 3 live flights are found, deleted ones are gone",found && reg.size==3);
+
+		FlightRegistry x=new FlightRegistry(64);
+		FlightRegistry y=new FlightRegistry(64);
+		FlightRegistry z=new FlightRegistry(64,999);
+		check("a in [1,P-1] and b in [0,P-1]",x.a>=1 && x.a<=FlightRegistry.P-1 && x.b>=0 && x.b<=FlightRegistry.P-1);
+		check("same seed -> same (a,b) (deterministic)",x.a==y.a && x.b==y.b);
+		check("different seed -> different member of the family",x.a!=z.a || x.b!=z.b);
+		check("P is the prime 2^31-1",FlightRegistry.P==2147483647L);
+		check("encode is order sensitive (AB != BA)",x.encode("AB")!=x.encode("BA"));
+	}
+
+	//runs code while capturing System.out
+	static String capture(Runnable r) {
+		PrintStream old=System.out;
+		ByteArrayOutputStream buf=new ByteArrayOutputStream();
+		System.setOut(new PrintStream(buf));
+		try {
+			r.run();
+		}
+		finally {
+			System.setOut(old);
+		}
+		return buf.toString();
+	}
+
+	static void testTraceOutput() throws IOException {
+		final String csv=writeCsv(standardRows());
+		final CommandProcessor cp=new CommandProcessor();
+		cp.execute("TRACE ON");
+		String loadOut=capture(new Runnable() { public void run() { cp.execute("LOAD \""+csv+"\""); } });
+		check("LOAD prints no per-row trace lines",loadOut.length()<2000);
+		final String[] result=new String[1];
+		String bst=capture(new Runnable() { public void run() {
+			result[0]=cp.execute("CHECK_CONFLICT R1 \"2026-11-27 09:01\" \"2026-11-27 09:03\"");
+		} });
+		check("CHECK_CONFLICT trace names predecessor and successor",bst.contains("predecessor") && bst.contains("successor") && bst.contains("nodes visited"));
+		check("CHECK_CONFLICT still reports the conflict",result[0].contains("CONFLICT"));
+		String find=capture(new Runnable() { public void run() { result[0]=cp.execute("FIND F1000"); } });
+		check("FIND shows the hash probe sequence",result[0].contains("Probe sequence: home slot"));
+		check("FIND shows the BST search path",find.contains("[TRACE BST R1] search F1000"));
+		String add=capture(new Runnable() { public void run() {
+			result[0]=cp.execute("ADD T1 TS BEY CDG R2 \"2026-11-27 07:00\" \"2026-11-27 07:05\" 1");
+		} });
+		check("ADD shows registry probes and the BST insert path",add.contains("[TRACE HASH] insert T1") && add.contains("[TRACE BST R2] insert T1"));
+		String del=capture(new Runnable() { public void run() { result[0]=cp.execute("CANCEL F1000"); } });
+		check("CANCEL shows the BST delete case",del.contains("delete F1000"));
+		String sort=capture(new Runnable() { public void run() { cp.execute("SORT_PRIORITY"); cp.execute("SORT_ID"); } });
+		check("sorting passes are shown",sort.contains("Counts:") && sort.contains("Pass on character position"));
+		cp.execute("TRACE OFF");
+		String quiet=capture(new Runnable() { public void run() { cp.execute("CHECK_CONFLICT R1 \"2026-11-27 09:01\" \"2026-11-27 09:03\""); } });
+		check("TRACE OFF is silent",quiet.length()==0);
+	}
+
+	static void testAnalyzeMultiDay() throws IOException {
+		//two days: 3 flights on day 1, 2 flights on day 2
+		List<String> rows=new ArrayList<String>();
+		rows.add(row("M1","BEY","CDG","R1",t("09:00"),t("09:05"),1));
+		rows.add(row("M2","BEY","CDG","R1",t("09:10"),t("09:15"),1));
+		rows.add(row("M3","BEY","CDG","R1",t("09:20"),t("09:25"),1));
+		long day2=TimeUtil.parse("2026-11-28 00:00");
+		rows.add(row("M4","BEY","CDG","R2",day2+60,day2+65,1));
+		rows.add(row("M5","BEY","CDG","R2",day2+70,day2+75,1));
+		CommandProcessor cp=new CommandProcessor();
+		cp.execute("LOAD \""+writeCsv(rows)+"\"");
+		cp.execute("MASS_CANCEL \"2026-11-27 09:00\" \"2026-11-27 09:30\"");
+		cp.execute("MASS_CANCEL \"2026-11-28 01:00\" \"2026-11-28 01:20\"");
+		String out=cp.execute("ANALYZE");
+		check("two days -> 576 buckets",out.contains("buckets: 576"));
+		check("D&C and brute force agree",out.contains("Results match: YES"));
+		check("shows bucket indices",out.contains("Bucket indices:"));
+
+		//the all-zero case is handled the same way by both algorithms and reported as no disruption
+		CommandProcessor cp0=new CommandProcessor();
+		cp0.execute("LOAD \""+writeCsv(rows)+"\"");
+		String zero=cp0.execute("ANALYZE");
+		check("all-zero period: reported as no disruption, results match",zero.contains("No delayed or cancelled") && zero.contains("Results match: YES"));
+
+		ArrayList<Flight> all=new ArrayList<Flight>();
+		Flight a=new Flight("N1","TS","BEY","CDG","R1",day2+10,day2+15,1);
+		a.status="DELAYED";
+		all.add(a);
+		long[] b=DisruptionAnalyzer.buildBuckets(all,t("00:00"),576);
+		check("buildBuckets with 576 buckets puts day-2 flights at 288+",b.length==576 && b[288+2]==1);
+		Random rnd=new Random(5);
+		boolean same=true;
+		for (int trial=0;trial<100;trial++) {
+			long[] x=new long[576];
+			for (int i=0;i<576;i++) x[i]=(rnd.nextInt(5)==0) ? rnd.nextInt(4) : 0;
+			if (DisruptionAnalyzer.maxSubarray(x).sum!=DisruptionAnalyzer.bruteForce(x).sum) same=false;
+		}
+		check("576-bucket random arrays: D&C = brute force",same);
+	}
+
+	static void testStabilityDemo() {
+		String demo=SortUtil.stabilityDemo();
+		check("stability demo reports STABLE",demo.contains("STABLE") && !demo.contains("NOT STABLE"));
+		check("radix demo prints one line per pass",demo.contains("after pass on character position 2") && demo.contains("after pass on character position 0"));
+		CommandProcessor cp=new CommandProcessor();
+		check("SORT_DEMO needs no loaded file",cp.execute("SORT_DEMO").contains("STABLE"));
+	}
+
+	//Fresh-load regression for each official scenario. The expected numbers were produced by the
+	//final program on the unchanged official CSV; they pin the behaviour (the program itself never hardcodes them).
+	static void testScenarioRegression() throws IOException {
+		File f=new File("data/airport_flights.csv");
+		if (!f.exists()) {
+			System.out.println("  (skipped: data/airport_flights.csv not found)");
+			return;
+		}
+		String[] texts=new String[3];
+		for (int round=0;round<2;round++) {              //round 0 = first fresh load, round 1 = reload then repeat
+			Scheduler s=new Scheduler();
+			CrisisEngine crisis=new CrisisEngine(s);
+			s.load(f.getPath(),new ArrayList<String>());
+			CrisisReport a=crisis.runwayClosure("R1",TimeUtil.parse("2026-11-27 09:00"),TimeUtil.parse("2026-11-27 11:00"));
+			if (round==0) {
+				check("A: 18 affected, 1 delayed, 17 cancelled, 114 min total delay",
+					a.affected==18 && a.delayed==1 && a.cancelled==17 && a.totalDelayMinutes==114);
+				check("A: other runways untouched (R2..R5 still 200 active)",
+					s.getRunway("R2").size()==200 && s.getRunway("R3").size()==200 && s.getRunway("R4").size()==200 && s.getRunway("R5").size()==200);
+				check("A: R1 has 200-17=183 active flights",s.getRunway("R1").size()==183);
+			}
+			if (round==0) texts[0]=a.toString(); else check("A: second fresh load gives the identical report",texts[0].equals(a.toString()));
+
+			s.load(f.getPath(),new ArrayList<String>());                 //fresh load again: scenarios never chain
+			CrisisReport b=crisis.emergencyInsert(new Flight("EM90001","EM","JFK","BOS","R1",
+					TimeUtil.parse("2026-11-27 09:00"),TimeUtil.parse("2026-11-27 09:05"),1));
+			if (round==0) {
+				check("B: conflicts with exactly F910078",b.conflicts.size()==1 && b.conflicts.get(0).equals("F910078"));
+				Flight em=s.getRegistry().find("EM90001");
+				check("B: inserted at the earliest feasible later slot 23:20",em!=null && em.start==TimeUtil.parse("2026-11-27 23:20"));
+				check("B: R1 has 201 flights, no existing flight moved",s.getRunway("R1").size()==201 && s.getRegistry().find("F910078").start==TimeUtil.parse("2026-11-27 08:59"));
+				texts[1]=b.toString();
+			}
+			else check("B: second fresh load gives the identical report",texts[1].equals(b.toString()));
+
+			s.load(f.getPath(),new ArrayList<String>());
+			CrisisReport c=crisis.massCancel(TimeUtil.parse("2026-11-27 14:00"),TimeUtil.parse("2026-11-27 15:00"));
+			if (round==0) {
+				check("C: 45 flights cancelled",c.cancelled==45 && c.affected==45);
+				int inTrees=0;
+				for (int i=0;i<s.runwayCount();i++) inTrees+=s.getRunway(i).size();
+				check("C: 955 active flights left, all 1000 still in the registry",inTrees==955 && s.getRegistry().size==1000);
+				texts[2]=c.toString();
+			}
+			else check("C: second fresh load gives the identical report",texts[2].equals(c.toString()));
+		}
 	}
 }

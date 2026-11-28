@@ -6,10 +6,10 @@ import java.io.*;
 
 public class CsvLoader {
 
+    // A runway is "R" followed by a number (R1..R5 in the official file; a different CSV may use
+    // more or fewer runways, so the set is not hardcoded).
     private static boolean isValidRunway(String s) {
-        return s.equals("R1") || s.equals("R2") ||
-               s.equals("R3") || s.equals("R4") ||
-               s.equals("R5");
+        return Scheduler.runwayNumber(s) >= 0;
     }
 
     private static boolean isValidPriority(String s) {

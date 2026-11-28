@@ -1,0 +1,19 @@
+# TRACE demo for the interview: BST paths and neighbours, hash probes, sorting passes.
+# Run:  java -cp out Main scripts/trace_demo.txt
+LOAD data/airport_flights.csv
+TRACE ON
+# conflicting interval: the predecessor/successor check names the overlapping neighbour
+CHECK_CONFLICT R1 "2026-11-27 09:00" "2026-11-27 09:05"
+# free interval inside a gap
+CHECK_CONFLICT R1 "2026-11-27 09:04" "2026-11-27 09:06"
+# hash probe sequence + BST search path of one flight
+FIND B610505
+# insert path in the BST and registry probes (a free slot after the last R2 flight)
+ADD TRACE01 TS BEY CDG R2 "2026-11-28 00:10" "2026-11-28 00:15" 1
+# delete case (leaf / one child / two children)
+CANCEL B610505
+# sorting passes
+SORT_PRIORITY
+SORT_ID
+SORT_DEMO
+TRACE OFF

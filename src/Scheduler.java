@@ -4,8 +4,12 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * The glue of the project: owns the hash table (FlightRegistry) and the five
- * runway BSTs and keeps them synchronized.
+ * The glue of the project: owns the hash table (FlightRegistry) and the runway BSTs
+ * and keeps them synchronized.
+ *
+ * Runways are NOT hardcoded: R1..R5 always exist, and any further runway named R<number>
+ * that appears in a loaded CSV gets its own tree (so a different CSV with more or fewer
+ * runways works). Runways are kept in numeric order.
  *
  * Invariant: a flight is inside exactly one BST (the one for its runway)
  * if and only if it is active (not CANCELLED). Cancelled flights stay in the
@@ -16,12 +20,14 @@ import java.util.Locale;
  */
 public class Scheduler {
 
-    public static final String[] RUNWAY_NAMES = {"R1", "R2", "R3", "R4", "R5"};
+    public static final String[] DEFAULT_RUNWAYS = {"R1", "R2", "R3", "R4", "R5"};
     public static final long STEP_MINUTES = 5;      // slot search granularity
     private static final int INITIAL_CAPACITY = 64; // small on purpose so a resize happens while loading
 
     private FlightRegistry registry;
-    private RunwayBST[] runways;
+    private ArrayList<String> runwayNames;
+    private ArrayList<RunwayBST> runways;
+    private boolean trace = false;
 
     public Scheduler() {
         reset();
@@ -30,10 +36,69 @@ public class Scheduler {
     /** Throws away all state and creates fresh, empty structures. */
     private void reset() {
         registry = new FlightRegistry(INITIAL_CAPACITY);
-        runways = new RunwayBST[RUNWAY_NAMES.length];
-        for (int i = 0; i < runways.length; i++) {
-            runways[i] = new RunwayBST();
+        registry.trace = trace;
+        runwayNames = new ArrayList<String>();
+        runways = new ArrayList<RunwayBST>();
+        for (String r : DEFAULT_RUNWAYS) {
+            ensureRunway(r);
         }
+    }
+
+    // ------------------------------------------------------------------
+    // Runways
+    // ------------------------------------------------------------------
+
+    /** "R12" -> 12, anything that is not R + digits -> -1. */
+    public static int runwayNumber(String name) {
+        if (name == null || name.length() < 2 || name.length() > 6 || name.charAt(0) != 'R') return -1;
+        int v = 0;
+        for (int i = 1; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (c < '0' || c > '9') return -1;
+            v = v * 10 + (c - '0');
+        }
+        return v;
+    }
+
+    /** Creates the tree for a runway if it does not exist yet (kept in numeric order). */
+    private void ensureRunway(String name) {
+        for (String r : runwayNames) {
+            if (r.equals(name)) return;
+        }
+        int num = runwayNumber(name);
+        int pos = runwayNames.size();
+        for (int i = 0; i < runwayNames.size(); i++) {
+            if (runwayNumber(runwayNames.get(i)) > num) { pos = i; break; }
+        }
+        RunwayBST bst = new RunwayBST(name);
+        bst.setTrace(trace);
+        runwayNames.add(pos, name);
+        runways.add(pos, bst);
+    }
+
+    public int runwayCount() {
+        return runwayNames.size();
+    }
+
+    public String runwayName(int index) {
+        return runwayNames.get(index);
+    }
+
+    public String runwayList() {
+        return String.join(", ", runwayNames);
+    }
+
+    /** "R1" -> 0 ... Throws a clear error for an unknown runway. */
+    public int runwayIndex(String runway) {
+        if (runway != null) {
+            String r = runway.trim().toUpperCase();
+            for (int i = 0; i < runwayNames.size(); i++) {
+                if (runwayNames.get(i).equals(r)) {
+                    return i;
+                }
+            }
+        }
+        throw new IllegalArgumentException("Unknown runway '" + runway + "' (available: " + runwayList() + ")");
     }
 
     // ------------------------------------------------------------------
@@ -41,16 +106,19 @@ public class Scheduler {
     // ------------------------------------------------------------------
 
     /**
-     * Builds a brand new registry and 5 new BSTs from the CSV (this is how LOAD
-     * resets all state, so scenarios never chain). Returns the number of flights loaded.
-     * Rows rejected here (duplicate ID, overlap, bad runway) are reported in errors.
+     * Builds a brand new registry and new BSTs from the CSV (this is how LOAD resets all state,
+     * so scenarios never chain). Returns the number of flights loaded.
+     * Rows rejected here (duplicate ID, overlap) are reported in errors.
      */
     public int load(String csvPath, List<String> errors) throws IOException {
         // Read first: if the file is missing we keep the current state untouched.
         List<Flight> rows = CsvLoader.load(csvPath, errors);
         reset();
+        boolean savedTrace = trace;
+        setTrace(false);                       // never print a trace line per row while loading
         int loaded = 0;
         for (Flight f : rows) {
+            ensureRunway(f.runway);            // runways come from the file (R + digits)
             StringBuilder msg = new StringBuilder();
             if (addFlight(f, msg)) {
                 loaded++;
@@ -58,25 +126,13 @@ public class Scheduler {
                 errors.add("Flight " + f.flightId + " rejected: " + msg);
             }
         }
+        setTrace(savedTrace);
         return loaded;
     }
 
     // ------------------------------------------------------------------
     // Helpers
     // ------------------------------------------------------------------
-
-    /** "R1" -> 0 ... "R5" -> 4. Throws a clear error for anything else. */
-    public int runwayIndex(String runway) {
-        if (runway != null) {
-            String r = runway.trim().toUpperCase();
-            for (int i = 0; i < RUNWAY_NAMES.length; i++) {
-                if (RUNWAY_NAMES[i].equals(r)) {
-                    return i;
-                }
-            }
-        }
-        throw new IllegalArgumentException("Invalid runway '" + runway + "' (expected R1..R5)");
-    }
 
     /** "ID1, ID2, ID3" - used in conflict messages and reports. */
     public static String idList(List<Flight> flights) {
@@ -111,17 +167,21 @@ public class Scheduler {
         // Duplicate check comes first, otherwise a duplicate ID with the same times
         // would be reported as a "conflict with itself".
         if (registry.find(f.flightId) != null) {
+            if (trace) System.out.println("  [TRACE HASH] " + registry.lastPath);
             message.append("duplicate flight ID ").append(f.flightId);
             return false;
         }
-        List<Flight> conflicts = runways[idx].findConflicts(f.start, f.end);
-        if (!conflicts.isEmpty()) {
+        RunwayBST bst = runways.get(idx);
+        if (bst.hasConflict(f.start, f.end)) {
+            List<Flight> conflicts = bst.findConflicts(f.start, f.end);
             message.append("interval overlaps on ").append(f.runway)
                    .append(" with ").append(idList(conflicts));
             return false;
         }
         registry.insert(f);
-        runways[idx].insert(f);
+        if (trace) System.out.println("  [TRACE HASH] insert " + f.flightId + ": " + registry.lastPath
+                + " | probes " + registry.lastProbes + " | load factor " + String.format(Locale.ROOT, "%.3f", registry.loadFactor()));
+        bst.insert(f);
         return true;
     }
 
@@ -133,6 +193,7 @@ public class Scheduler {
     /** Same as cancelFlight(id) but explains failures (missing / already cancelled). */
     public boolean cancelFlight(String id, StringBuilder message) {
         Flight f = registry.find(id);
+        if (trace) System.out.println("  [TRACE HASH] find " + id + ": " + registry.lastPath);
         if (f == null) {
             message.append("flight ").append(id).append(" not found");
             return false;
@@ -142,7 +203,7 @@ public class Scheduler {
             return false;
         }
         // Delete BEFORE touching anything: the BST key is (start, id).
-        runways[runwayIndex(f.runway)].delete(f.start, f.flightId);
+        runways.get(runwayIndex(f.runway)).delete(f.start, f.flightId);
         f.status = "CANCELLED";
         return true;
     }
@@ -153,6 +214,7 @@ public class Scheduler {
      */
     public boolean rescheduleFlight(String id, long newStart, StringBuilder message) {
         Flight f = registry.find(id);
+        if (trace) System.out.println("  [TRACE HASH] find " + id + ": " + registry.lastPath);
         if (f == null) {
             message.append("flight ").append(id).append(" not found");
             return false;
@@ -161,12 +223,12 @@ public class Scheduler {
             message.append("flight ").append(id).append(" is CANCELLED and cannot be rescheduled");
             return false;
         }
-        RunwayBST bst = runways[runwayIndex(f.runway)];
+        RunwayBST bst = runways.get(runwayIndex(f.runway));
         long newEnd = newStart + f.duration();
 
         bst.delete(f.start, f.flightId);               // 1. remove with the OLD key
-        List<Flight> conflicts = bst.findConflicts(newStart, newEnd);
-        if (!conflicts.isEmpty()) {                    // 2. conflict: restore and report
+        if (bst.hasConflict(newStart, newEnd)) {       // 2. conflict: restore and report
+            List<Flight> conflicts = bst.findConflicts(newStart, newEnd);
             bst.insert(f);
             message.append("new interval overlaps with ").append(idList(conflicts));
             return false;
@@ -188,45 +250,63 @@ public class Scheduler {
 
     /** Wraps the BST conflict check for the command layer. */
     public List<Flight> checkConflict(String runway, long s, long e) {
-        return runways[runwayIndex(runway)].findConflicts(s, e);
+        RunwayBST bst = runways.get(runwayIndex(runway));
+        bst.hasConflict(s, e);                         // prints the predecessor/successor trace when TRACE is on
+        boolean t = bst.isTrace();
+        bst.setTrace(false);
+        List<Flight> result = bst.findConflicts(s, e);
+        bst.setTrace(t);
+        return result;
     }
 
     /**
-     * Tries from, from+5, from+10, ... until [t, t+duration) is conflict-free.
+     * Tries from, from+5, from+10, ... until [t, t+duration) is conflict-free (O(h) per try).
      * Always terminates because the schedule is finite.
      * (The 120-minute limit is checked in CrisisEngine, not here.)
      */
     public long earliestFreeSlot(String runway, long from, long duration) {
-        RunwayBST bst = runways[runwayIndex(runway)];
-        long t = from;
-        while (!bst.findConflicts(t, t + duration).isEmpty()) {
-            t += STEP_MINUTES;
+        RunwayBST bst = runways.get(runwayIndex(runway));
+        boolean t = bst.isTrace();
+        bst.setTrace(false);                           // one summary line instead of one line per tried slot
+        long slot = from;
+        long tries = 1;
+        while (bst.hasConflict(slot, slot + duration)) {
+            slot += STEP_MINUTES;
+            tries++;
         }
-        return t;
+        bst.setTrace(t);
+        if (t) {
+            System.out.println("  [TRACE SLOT " + runway.trim().toUpperCase() + "] searched from "
+                    + TimeUtil.format(from) + ": " + tries + " slot(s) tried, first free start "
+                    + TimeUtil.format(slot));
+        }
+        return slot;
     }
 
     public RunwayBST getRunway(String runway) {
-        return runways[runwayIndex(runway)];
+        return runways.get(runwayIndex(runway));
     }
 
     public RunwayBST getRunway(int index) {
-        return runways[index];
+        return runways.get(index);
     }
 
     public FlightRegistry getRegistry() {
         return registry;
     }
 
-    /** Forwards the TRACE setting to every BST. */
+    /** Forwards the TRACE setting to the registry and every BST. */
     public void setTrace(boolean on) {
+        this.trace = on;
+        registry.trace = on;
         for (RunwayBST bst : runways) {
             bst.setTrace(on);
         }
     }
 
-    /** Counts per status and per runway, load factor and probe statistics. */
+    /** Counts per status and per runway, load factors and probe statistics. */
     public String stats() {
-        int n = RUNWAY_NAMES.length;
+        int n = runways.size();
         int[] scheduled = new int[n];
         int[] delayed = new int[n];
         int[] cancelled = new int[n];
@@ -241,8 +321,8 @@ public class Scheduler {
         sb.append("--- Per runway (active = flights currently in the BST) ---\n");
         for (int i = 0; i < n; i++) {
             sb.append(String.format("%s: active=%d scheduled=%d delayed=%d cancelled=%d bstSize=%d bstHeight=%d%n",
-                    RUNWAY_NAMES[i], scheduled[i] + delayed[i], scheduled[i], delayed[i], cancelled[i],
-                    runways[i].size(), runways[i].height()));
+                    runwayNames.get(i), scheduled[i] + delayed[i], scheduled[i], delayed[i], cancelled[i],
+                    runways.get(i).size(), runways.get(i).height()));
             totalS += scheduled[i];
             totalD += delayed[i];
             totalC += cancelled[i];
@@ -250,9 +330,9 @@ public class Scheduler {
         sb.append(String.format("--- Totals: flights=%d SCHEDULED=%d DELAYED=%d CANCELLED=%d%n",
                 registry.size, totalS, totalD, totalC));
         sb.append(String.format(Locale.ROOT,
-                "--- Registry: loadFactor=%.3f totalProbes=%d collisions=%d lastProbes=%d",
-                registry.loadFactor(), registry.totalProbes, registry.collisions,
-                registry.lastProbes));
+                "--- Registry: m=%d loadFactor=%.3f (with tombstones %.3f) tombstones=%d totalProbes=%d collisions=%d lastProbes=%d",
+                registry.m, registry.loadFactor(), registry.usedFactor(), registry.deleted,
+                registry.totalProbes, registry.collisions, registry.lastProbes));
         return sb.toString();
     }
 }

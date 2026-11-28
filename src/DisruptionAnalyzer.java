@@ -8,14 +8,24 @@ public class DisruptionAnalyzer {
 		long sum;
 	}
 	
+	public static final int BUCKETS_PER_DAY=288;   //1440 minutes / 5
+
+	//One simulation day: 288 buckets of 5 minutes (the official file covers a single day).
 	public static long[] buildBuckets(ArrayList<Flight> all, long dayStart) {
-		long[] buckets=new long[288];
+		return buildBuckets(all,dayStart,BUCKETS_PER_DAY);
+	}
+
+	//General version: 'count' buckets starting at dayStart (a CSV spanning several days uses 288 per day).
+	//Bucket i counts the flights whose ORIGINAL start is in [dayStart+5i, dayStart+5i+5)
+	//and whose current status is DELAYED or CANCELLED.
+	public static long[] buildBuckets(ArrayList<Flight> all, long dayStart, int count) {
+		long[] buckets=new long[count];
 		for (Flight f : all) {
 			 if (f.status.equals("DELAYED") || f.status.equals("CANCELLED")) {
-				 int i=(int) (f.originalStart-dayStart)/5;
-				 if (i>=0 && i<=287) {
-					 buckets[i]++;
-				 } 
+				 long i=(f.originalStart-dayStart)/5;
+				 if (f.originalStart>=dayStart && i<count) {
+					 buckets[(int) i]++;
+				 }
 			 }
 		}
 		return buckets;

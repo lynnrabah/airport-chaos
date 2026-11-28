@@ -1,0 +1,2 @@
+LOAD data/airport_flights.csv
+BENCHMARK
