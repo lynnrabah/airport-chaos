@@ -1,10 +1,8 @@
-import java.util.Locale;
 
 public class SortUtil {
 
-	//Stability example for the report and the interview (SORT_DEMO command).
-	//Eight flights in a fixed input order; counting sort on priority must keep, inside each
-	//priority, the input order (S1 before S4 before S6 for priority 1, and so on).
+	//example that shows counting sort is stable (SORT_DEMO command)
+	//flights with the same priority must keep their input order
 	public static String stabilityDemo() {
 		String[] ids={"S0","S1","S2","S3","S4","S5","S6","S7"};
 		int[] pr={2,1,3,1,2,3,1,2};
@@ -36,7 +34,7 @@ public class SortUtil {
 		int max=3;
 		for (int pos=max-1;pos>=0;pos--) {
 			r=countingPassById(r,pos);
-			s.append(String.format(Locale.ROOT,"after pass on character position %d: ",pos));
+			s.append(String.format("after pass on character position %d: ",pos));
 			for (Flight f : r) s.append(f.flightId).append(" ");
 			s.append("\n");
 		}

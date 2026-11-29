@@ -1,7 +1,7 @@
 import java.util.Random;
 
 /**
- * Module G: static two-level (FKS-style) perfect hashing for a FIXED set of integer keys.
+ * Module G: static two-level perfect hashing for a FIXED set of integer keys.
  *
  * Level 1: universal hash h(k) = ((a*k + b) mod p) mod m splits the n keys into m = n buckets.
  *          Parameters are re-chosen until the sum of squared bucket sizes is below 4n (linear storage).
@@ -154,7 +154,7 @@ public class PerfectHash {
 
     public String describe() {
         StringBuilder sb = new StringBuilder();
-        sb.append("Static perfect hashing (FKS), n = ").append(n).append(" keys, p = ").append(PRIME).append('\n');
+        sb.append("Static perfect hashing, n = ").append(n).append(" keys, p = ").append(PRIME).append('\n');
         sb.append("Level 1: a=").append(a1).append(" b=").append(b1).append(" m=").append(m)
           .append(" (parameters chosen after ").append(level1Attempts).append(" attempt(s))\n");
         long secondLevel = 0;

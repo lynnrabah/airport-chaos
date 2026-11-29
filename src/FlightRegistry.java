@@ -1,20 +1,5 @@
 import java.util.ArrayList;
-import java.util.Random;
 
-/**
- * Module A: our own resizable hash table keyed by flight_id (no built-in map).
- *
- * Hash function (universal family):  h(k) = ((a*k + b) mod P) mod m
- *   P = 2^31 - 1 = 2147483647 (prime, larger than every encoded key and every table size)
- *   a drawn from [1, P-1], b drawn from [0, P-1]  (seeded Random -> deterministic runs)
- *   m = current table size
- * encode(ID): polynomial character encoding in base 131, reduced mod P at every step.
- * Collision policy: linear probing. Deletion: tombstones. Growth: rehash.
- * Lookups compare the FULL ID strings, so encoding collisions can never give a false match.
- *
- * Resize rule: the table is rehashed when (live + tombstones) / m exceeds 0.5. If most of the
- * used slots are tombstones the rehash keeps the same size (it only cleans), otherwise it doubles.
- */
 public class FlightRegistry {
 
     public Flight[] table;
@@ -30,32 +15,25 @@ public class FlightRegistry {
 
     // hashing parameters
     public static final long P = 2147483647L;
+    public static final long a = 48271;
+    public static final long b = 12345;
+
     public static final long BASE = 131;
-    public static final long DEFAULT_SEED = 12345L;
-    public final long a;   // in [1, P-1]
-    public final long b;   // in [0, P-1]
 
     public long totalProbes;
     public long collisions;
     public long lastProbes;
 
-    /** Slots visited by the most recent find/insert (only filled while trace is on). */
+    // probe sequence of the last find/insert (only filled when trace is on)
     public boolean trace;
-    public String lastPath = "";
+    public String lastPath="";
 
     public FlightRegistry(int initialCapacity) {
-        this(initialCapacity, DEFAULT_SEED);
-    }
-
-    public FlightRegistry(int initialCapacity, long seed) {
         this.m = initialCapacity;
         this.table = new Flight[this.m];
         this.state = new byte[this.m];
         this.size = 0;
         this.deleted = 0;
-        Random rnd = new Random(seed);
-        this.a = 1 + Math.floorMod(rnd.nextLong(), P - 1);   // [1, P-1]
-        this.b = Math.floorMod(rnd.nextLong(), P);           // [0, P-1]
     }
 
     public long encode(String ID) {
@@ -73,14 +51,14 @@ public class FlightRegistry {
         return (int) (((a * k + b) % P) % this.m);
     }
 
-    /** Live flights / table size (the alpha shown in STATS). */
+    // live flights / table size
     public double loadFactor() {
         return (double) this.size / this.m;
     }
 
-    /** (live flights + tombstones) / table size: this is what triggers a rehash. */
+    // (live flights + tombstones) / table size, this decides when to rehash
     public double usedFactor() {
-        return (double) (this.size + this.deleted) / this.m;
+        return (double) (this.size+this.deleted)/this.m;
     }
 
     // Return all occupied flights as an array
@@ -107,31 +85,31 @@ public class FlightRegistry {
     }
 
     private static String stateName(byte s) {
-        return s == EMPTY ? "empty" : (s == DELETED ? "tombstone" : "other ID");
+        return s==EMPTY ? "empty" : (s==DELETED ? "tombstone" : "other ID");
     }
 
     public int findIndex(String ID) {
         lastProbes = 0;
         int HASH = hash(ID);
-        StringBuilder path = trace ? new StringBuilder("home slot " + HASH + ": ") : null;
+        StringBuilder path=trace ? new StringBuilder("home slot "+HASH+": ") : null;
 
         for (int i = 0; i < m; i++) {
             int idx = (HASH + i) % m;
             lastProbes++;
 
             if (state[idx] == EMPTY) {
-                if (path != null) { path.append(idx).append(" (empty) -> NOT FOUND"); lastPath = path.toString(); }
+                if (path!=null) { path.append(idx).append(" (empty) -> NOT FOUND"); lastPath=path.toString(); }
                 totalProbes += lastProbes;
                 return -1;
             }
-            if (state[idx] == OCCUPIED && table[idx].flightId.equals(ID)) {
-                if (path != null) { path.append(idx).append(" (match) -> FOUND"); lastPath = path.toString(); }
+            if (state[idx]==OCCUPIED && table[idx].flightId.equals(ID)) {
+                if (path!=null) { path.append(idx).append(" (match) -> FOUND"); lastPath=path.toString(); }
                 totalProbes += lastProbes;
                 return idx;
             }
-            if (path != null) path.append(idx).append(" (").append(stateName(state[idx])).append(") -> ");
+            if (path!=null) path.append(idx).append(" (").append(stateName(state[idx])).append(") -> ");
         }
-        if (path != null) { path.append("table scanned, NOT FOUND"); lastPath = path.toString(); }
+        if (path!=null) { path.append("table scanned, NOT FOUND"); lastPath=path.toString(); }
         totalProbes += lastProbes;
         return -1;
     }
@@ -152,7 +130,7 @@ public class FlightRegistry {
             return false;
 
         table[idx] = null;
-        state[idx] = DELETED;   // never EMPTY: that would cut the probe chain
+        state[idx]=DELETED; // never EMPTY, so chains stay intact
 
         size--;
         this.deleted++;
@@ -175,9 +153,9 @@ public class FlightRegistry {
         long savedTotalProbes = this.totalProbes;
         long savedCollisions = this.collisions;
         long savedLastProbes = this.lastProbes;
-        boolean savedTrace = this.trace;
-        String savedPath = this.lastPath;
-        this.trace = false;
+        boolean savedTrace=this.trace;
+        String savedPath=this.lastPath;
+        this.trace=false;
 
         for (int i = 0; i < oldm; i++) {
             if (oldstate[i] == OCCUPIED) {
@@ -189,8 +167,8 @@ public class FlightRegistry {
         this.totalProbes = savedTotalProbes;
         this.collisions = savedCollisions;
         this.lastProbes = savedLastProbes;
-        this.trace = savedTrace;
-        this.lastPath = savedPath;
+        this.trace=savedTrace;
+        this.lastPath=savedPath;
     }
 
     // Insert a flight
@@ -199,7 +177,7 @@ public class FlightRegistry {
 
         int HASH = hash(flight.flightId);
         boolean collided = (state[HASH] != EMPTY);
-        StringBuilder path = trace ? new StringBuilder("home slot " + HASH + ": ") : null;
+        StringBuilder path=trace ? new StringBuilder("home slot "+HASH+": ") : null;
 
         int firstdeleted = -1;
         int nextoption = -1;
@@ -209,21 +187,21 @@ public class FlightRegistry {
             lastProbes++;
 
             if (state[idx] == EMPTY) {
-                nextoption = (firstdeleted != -1) ? firstdeleted : idx;
-                if (path != null) path.append(idx).append(" (empty) -> ");
+                nextoption=(firstdeleted!=-1) ? firstdeleted : idx;
+                if (path!=null) path.append(idx).append(" (empty) -> ");
                 break;
             }
             else if (state[idx] == DELETED) {
-                if (path != null) path.append(idx).append(" (tombstone) -> ");
+                if (path!=null) path.append(idx).append(" (tombstone) -> ");
                 if (firstdeleted == -1)
                     firstdeleted = idx;
             }
             else if (table[idx].flightId.equals(flight.flightId)) {
-                if (path != null) { path.append(idx).append(" (same ID) -> DUPLICATE, rejected"); lastPath = path.toString(); }
+                if (path!=null) { path.append(idx).append(" (same ID) -> DUPLICATE, rejected"); lastPath=path.toString(); }
                 totalProbes += lastProbes;
                 return false;
             }
-            else if (path != null) {
+            else if (path!=null) {
                 path.append(idx).append(" (other ID) -> ");
             }
         }
@@ -251,15 +229,15 @@ public class FlightRegistry {
         totalProbes += lastProbes;
         if (collided)
             collisions++;
-        if (path != null) {
+        if (path!=null) {
             path.append("stored in slot ").append(nextoption);
-            lastPath = path.toString();
+            lastPath=path.toString();
         }
 
-        // Rehash when live + tombstones exceed half the table.
-        // Mostly tombstones -> clean at the same size, otherwise double.
-        if (usedFactor() > 0.5)
-            rehash(loadFactor() > 0.25 ? m * 2 : m);
+        // rehash when live flights + tombstones pass half the table
+        // mostly tombstones: same size, otherwise double
+        if (usedFactor()>0.5)
+            rehash(loadFactor()>0.25 ? m*2 : m);
 
         return true;
     }

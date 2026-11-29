@@ -49,7 +49,7 @@ README.md
 | `SortUtil` | Stable counting sort (priority) and LSD radix sort (flight ID) |
 | `DisruptionAnalyzer` | Divide-and-conquer maximum subarray plus O(n^2) reference check |
 | `MatrixOps` | Flight-count matrix, classical and Strassen multiplication |
-| `PerfectHash` | Two-level FKS perfect hashing for the 20 fixed rule IDs |
+| `PerfectHash` | Two-level perfect hashing for the 20 fixed rule IDs |
 | `TestRunner`, `Benchmarks` | Automated tests and timing experiments |
 
 ## Commands
@@ -77,7 +77,7 @@ Command names are not case-sensitive. Flight IDs, airline codes and airport code
 | `TRACE` | `TRACE ON` or `TRACE OFF` | Prints BST search/insert/delete paths and the predecessor/successor conflict check (with nodes visited), the hash probe sequence, and the sorting passes. `LOAD` itself is never traced. |
 | `HELP` | `HELP` | Lists all commands |
 | `MATRIX` | `MATRIX` | Builds the airport flight-count matrix, runs classical and Strassen, compares results |
-| `PERFECT_HASH` | `PERFECT_HASH` | Demo of the FKS table: storage, present and absent lookups |
+| `PERFECT_HASH` | `PERFECT_HASH` | Demo of the perfect hash table: storage, present and absent lookups |
 
 Errors (unknown command, wrong number of arguments, bad timestamp, unknown runway, and so on) are printed as `ERROR: ...` and never crash the program.
 
@@ -120,7 +120,7 @@ Affected flights are processed by priority (1 first), then original start time, 
 java -cp out TestRunner
 ```
 
-33 tests, including a fresh-load regression test for each scenario on the official CSV. Covers CSV parsing and duplicate IDs, malformed timestamps, hash collisions/tombstones/resizing, BST root deletion, predecessor/successor, exact-boundary non-overlap, cross-runway independence, conflict insertion, the three scenarios (each from a fresh load), sorting stability, maximum-subarray reference match, Strassen on odd sizes, registry/BST consistency after updates, the predecessor/successor conflict check against a naive scan, dynamic runways, tombstone-aware resizing, TRACE output, multi-day ANALYZE and the stability example.
+33 tests, including a fresh-load regression test for each scenario on the official CSV. Covers CSV parsing and duplicate IDs, malformed timestamps, hash collisions/tombstones/resizing, BST root deletion, predecessor/successor, exact-boundary non-overlap, cross-runway independence, conflict insertion, the three scenarios (each from a fresh load), sorting stability, maximum-subarray reference match, Strassen on odd sizes, registry/BST consistency after updates, the predecessor/successor conflict check against a naive scan, dynamic runways, resizing that counts tombstones, TRACE output, multi-day ANALYZE and the stability example.
 
 ## Benchmarks
 
@@ -134,7 +134,7 @@ where `scripts/benchmark.txt` contains `LOAD data/airport_flights.csv` followed 
 
 - Every time is stored as a `long` number of minutes since 1970-01-01 (the Unix epoch). Only differences matter, so conflicts, delays and 5-minute steps are plain arithmetic. Times are read and printed as `YYYY-MM-DD HH:MM`.
 - Intervals are half-open: `[start, end)`. A flight ending at 09:20 does not conflict with one starting at 09:20. Different runways never conflict.
-- Hash function: `h(k) = ((a*k + b) mod p) mod m` with `p = 2147483647` (2^31 - 1). `encode` is a polynomial over the ID's characters (base 131), reduced modulo `p` at every step. `a` is drawn from [1, p-1] and `b` from [0, p-1] with a seeded `Random` (seed 12345), so runs are deterministic. The perfect-hash module (FKS) uses the same prime `p` at both levels. Lookups compare the full ID strings, so encoding collisions cannot cause false matches.
+- Hash function: `h(k) = ((a*k + b) mod p) mod m` with `p = 2147483647` (2^31 - 1). `encode` is a polynomial over the ID's characters (base 131), reduced modulo `p` at every step. `a = 48271` and `b = 12345` are fixed constants (`a` is in [1, p-1], `b` is in [0, p-1]), so every run gives the same result. The perfect-hash module uses the same prime `p` at both levels. Lookups compare the full ID strings, so encoding collisions cannot cause false matches.
 - The registry rehashes when `(live + tombstones) / m` exceeds 0.5: it doubles if the live load exceeds 0.25, otherwise it only cleans the tombstones at the same size.
 - Conflict check: with the schedule invariant (no overlaps on a runway) only the predecessor and the successor of the proposed start can conflict, so a check costs O(h) (O(n) for a chain-shaped tree).
 - Cancelled flights are removed from the BSTs but kept in the registry with status `CANCELLED`.

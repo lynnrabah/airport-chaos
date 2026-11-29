@@ -1,7 +1,6 @@
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
 public class CommandProcessor {
 
@@ -51,12 +50,11 @@ public class CommandProcessor {
             Runways are named R<number> (R1..R5 in the official file).
             TRACE ON shows BST paths and predecessor/successor checks,
             hash probe sequences and sorting passes.
-
             Times are written in quotes as "YYYY-MM-DD HH:MM".
             Example: "2026-11-27 09:00".
 
             Run LOAD <file> first.
-            Every command except LOAD, HELP, TRACE and SORT_DEMO
+            Every command except LOAD,HELP,TRACE and SORT_DEMO
             requires a loaded file.
             """;
     }
@@ -69,7 +67,7 @@ public class CommandProcessor {
         if (tokenized.size() != 2)
             return "ERROR: Usage: TRACE ON|OFF";
 
-        String t = tokenized.get(1).toUpperCase(Locale.ROOT);
+        String t=tokenized.get(1).toUpperCase();
 
         if (t.equals("ON")) {
             this.trace = true;
@@ -139,7 +137,7 @@ public class CommandProcessor {
             return "ERROR: Usage: LIST_RUNWAY <runway>";
 
         String runway =
-            tokenized.get(1).toUpperCase(Locale.ROOT);
+            tokenized.get(1).toUpperCase();
 
         RunwayBST bst = sched.getRunway(runway);
 
@@ -215,12 +213,10 @@ public class CommandProcessor {
 
             s.append("\nLookup probes: ")
              .append(registry.lastProbes);
-
             s.append("\nProbe sequence: ")
              .append(registry.lastPath);
-
-            if (f != null && f.isActive()) {
-                // prints the BST search path of this flight in its runway tree
+            if (f!=null && f.isActive()) {
+                // prints the BST search path of this flight
                 sched.getRunway(f.runway).search(f);
             }
         }
@@ -300,7 +296,7 @@ public class CommandProcessor {
                  + "<runway> \"<start>\" \"<end>\"";
 
         String runway =
-            tokenized.get(1).toUpperCase(Locale.ROOT);
+            tokenized.get(1).toUpperCase();
 
         long start = parseTime(tokenized.get(2));
         long end = parseTime(tokenized.get(3));
@@ -339,7 +335,7 @@ public class CommandProcessor {
                  + "<runway> \"<from>\" \"<to>\"";
 
         String runway =
-            tokenized.get(1).toUpperCase(Locale.ROOT);
+            tokenized.get(1).toUpperCase();
 
         long from = parseTime(tokenized.get(2));
         long to = parseTime(tokenized.get(3));
@@ -449,9 +445,8 @@ public class CommandProcessor {
     // --------------------------------------------------
 
     public String doSortDemo(ArrayList<String> tokenized) {
-        if (tokenized.size() != 1)
+        if (tokenized.size()!=1)
             return "ERROR: Usage: SORT_DEMO";
-
         return SortUtil.stabilityDemo();
     }
 
@@ -479,23 +474,19 @@ public class CommandProcessor {
             }
         }
 
-        long latest = all.get(0).originalStart;
-
+        long latest=all.get(0).originalStart;
         for (Flight f : all) {
-            if (f.originalStart > latest) {
-                latest = f.originalStart;
+            if (f.originalStart>latest) {
+                latest=f.originalStart;
             }
         }
-
         long dayStart = earliest - Math.floorMod(earliest, 1440L);
 
-        // 288 five-minute buckets per simulation day (one day for the official file,
-        // more if another CSV spans several days).
-        int days = (int) ((latest - dayStart) / 1440L) + 1;
-
+        // 288 five-minute buckets per day
+        int days=(int) ((latest-dayStart)/1440L)+1;
         long[] buckets =
-            DisruptionAnalyzer.buildBuckets(all, dayStart,
-                days * DisruptionAnalyzer.BUCKETS_PER_DAY);
+            DisruptionAnalyzer.buildBuckets(all,dayStart,
+                days*DisruptionAnalyzer.BUCKETS_PER_DAY);
 
         // Divide-and-conquer solution.
         long t1 = System.nanoTime();
@@ -517,7 +508,7 @@ public class CommandProcessor {
 
         s.append("Date: ")
          .append(TimeUtil.format(dayStart).substring(0, 10))
-         .append(days > 1 ? " (+" + (days - 1) + " more day(s))" : "")
+         .append(days>1 ? " (+"+(days-1)+" more day(s))" : "")
          .append(" | buckets: ").append(buckets.length)
          .append(" of 5 minutes\n");
 
@@ -544,7 +535,6 @@ public class CommandProcessor {
             long to = dayStart + (right + 1) * 5L;
 
             s.append("Maximum disruption window:\n");
-
             s.append("Bucket indices: ")
              .append(left).append(" .. ").append(right)
              .append("  (raw divide-and-conquer range ")
@@ -656,7 +646,7 @@ public class CommandProcessor {
         String destination = tokenized.get(4);
 
         String runway =
-            tokenized.get(5).toUpperCase(Locale.ROOT);
+            tokenized.get(5).toUpperCase();
 
         long start = parseTime(tokenized.get(6));
         long end = parseTime(tokenized.get(7));
@@ -766,7 +756,7 @@ public class CommandProcessor {
             }
 
             String command =
-                tokenized.get(0).toUpperCase(Locale.ROOT);
+                tokenized.get(0).toUpperCase();
 
             if (!command.equals("LOAD")
                     && !command.equals("HELP")
@@ -816,7 +806,6 @@ public class CommandProcessor {
 
                 case "SORT_DEMO":
                     return doSortDemo(tokenized);
-
                 case "ANALYZE":
                     return doAnalyze(tokenized);
 

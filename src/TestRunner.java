@@ -50,7 +50,7 @@ public class TestRunner {
 		"26 BST predecessor/successor conflict check = naive scan (random queries)",
 		"27 BST conflict check visits at most 2h nodes (O(h))",
 		"28 Runways are not hardcoded (R7, R12 from a CSV)",
-		"29 Hash: tombstones count toward resize, universal (a,b) valid",
+		"29 Hash: tombstones count toward resize, valid a and b",
 		"30 TRACE shows BST neighbours, hash probes and sorting passes",
 		"31 ANALYZE: multi-day buckets, D&C = brute force",
 		"32 Stability example (SORT_DEMO)",
@@ -245,7 +245,7 @@ public class TestRunner {
 		rows.add("G1,TS,BEY,CDG,R1,2026-11-27 09:00,2026-11-27 09:05,1,SCHEDULED");
 		rows.add("G2,TS,BEY,CDG,R2,2026-11-27 09:00,2026-11-27 09:05,2,SCHEDULED");
 		rows.add("");                                                                   //blank: ignored, no error
-		rows.add("B1,TS,BEY,CDG,Z9,2026-11-27 09:00,2026-11-27 09:05,1,SCHEDULED");    //bad runway (not R + number)
+		rows.add("B1,TS,BEY,CDG,Z9,2026-11-27 09:00,2026-11-27 09:05,1,SCHEDULED"); //bad runway (not R + number)
 		rows.add("B2,TS,BEY,CDG,R1,2026-11-27 10:00,2026-11-27 10:05,4,SCHEDULED");    //bad priority
 		rows.add("B3,TS,BEY,CDG,R1,2026-02-30 10:00,2026-02-30 10:05,1,SCHEDULED");    //impossible date
 		rows.add("B4,TS,BEY,CDG,R1,2026-11-27 11:05,2026-11-27 11:00,1,SCHEDULED");    //start after end
@@ -829,10 +829,10 @@ public class TestRunner {
 	}
 
 	//------------------------------------------------------------------
-	//tests 26-33 (added for the final version)
+	//tests 26-33
 	//------------------------------------------------------------------
 
-	//builds a conflict-free tree of n flights inserted in SHUFFLED order; random lengths 5..25 and gaps 0..15
+	//random conflict-free tree, flights inserted in shuffled order
 	static RunwayBST randomTree(int n,Random rnd,ArrayList<Flight> keep) {
 		ArrayList<Flight> all=new ArrayList<Flight>();
 		long clock=t("00:00");
@@ -843,7 +843,7 @@ public class TestRunner {
 			clock+=len;
 		}
 		keep.addAll(all);
-		for (int i=all.size()-1;i>0;i--) {          //Fisher-Yates
+		for (int i=all.size()-1;i>0;i--) { //Fisher-Yates
 			int j=rnd.nextInt(i+1);
 			Flight tmp=all.get(i);
 			all.set(i,all.get(j));
@@ -869,7 +869,7 @@ public class TestRunner {
 			long e=s+1+rnd.nextInt(60);
 			ArrayList<String> naive=new ArrayList<String>();
 			for (Flight f : ordered) {
-				if (f.start<e && f.end>s) naive.add(f.flightId);   //textbook overlap test on every flight
+				if (f.start<e && f.end>s) naive.add(f.flightId); //textbook overlap test on every flight
 			}
 			ArrayList<Flight> fast=bst.findConflicts(s,e);
 			if (bst.hasConflict(s,e)!=!naive.isEmpty()) flagOk=false;
@@ -898,12 +898,11 @@ public class TestRunner {
 			long s=keep.get(rnd.nextInt(keep.size())).start+rnd.nextInt(10)-3;
 			bst.hasConflict(s,s+5);
 			if (bst.lastVisited>worst) worst=bst.lastVisited;
-			if (bst.lastVisited>2L*h) bound=false;     //one walk for the predecessor + one for the successor
+			if (bst.lastVisited>2L*h) bound=false; //one walk for the predecessor + one for the successor
 		}
 		check("conflict check visits at most 2*height nodes (height "+h+", worst "+worst+")",bound);
 		check("shuffled tree: far fewer visits than the 1000 nodes a full scan needs",worst<200);
-
-		//a chain (sorted insertion): the same bound holds, and it is O(n): the worst case of an unbalanced tree
+		//a chain from sorted insertion (worst case)
 		RunwayBST chain=new RunwayBST("R1");
 		for (int i=0;i<200;i++) chain.insert(new Flight("C"+i,"TS","BEY","CDG","R1",i*10L,i*10L+5,1));
 		chain.hasConflict(1995,2000);
@@ -935,7 +934,7 @@ public class TestRunner {
 		boolean threw=false;
 		try { s.runwayIndex("R9"); } catch (IllegalArgumentException ex) { threw=ex.getMessage().contains("available"); }
 		check("unknown runway error lists the available runways",threw);
-		//a load without R7 resets the runway list
+		//reloading resets the runway list
 		s.load(writeCsv(standardRows()),new ArrayList<String>());
 		check("reload resets to R1..R5",s.runwayCount()==5);
 	}
@@ -943,7 +942,7 @@ public class TestRunner {
 	static void testHashTombstoneResize() {
 		FlightRegistry reg=new FlightRegistry(16);
 		boolean usedOk=true;
-		for (int i=0;i<3000;i++) {                   //churn: insert one flight, delete the one inserted 3 steps ago
+		for (int i=0;i<3000;i++) { //insert one flight, delete the one from 3 steps ago
 			reg.insert(new Flight("W"+i,"TS","BEY","CDG","R1",i*10L,i*10L+5,1));
 			if (i>=3) reg.delete("W"+(i-3));
 			if (reg.usedFactor()>0.5) usedOk=false;
@@ -952,18 +951,13 @@ public class TestRunner {
 		check("table stays small under churn (cleaned at the same size), m="+reg.m,reg.m<=64);
 		boolean found=reg.find("W2999")!=null && reg.find("W2998")!=null && reg.find("W2997")!=null && reg.find("W2996")==null;
 		check("the 3 live flights are found, deleted ones are gone",found && reg.size==3);
-
 		FlightRegistry x=new FlightRegistry(64);
-		FlightRegistry y=new FlightRegistry(64);
-		FlightRegistry z=new FlightRegistry(64,999);
-		check("a in [1,P-1] and b in [0,P-1]",x.a>=1 && x.a<=FlightRegistry.P-1 && x.b>=0 && x.b<=FlightRegistry.P-1);
-		check("same seed -> same (a,b) (deterministic)",x.a==y.a && x.b==y.b);
-		check("different seed -> different member of the family",x.a!=z.a || x.b!=z.b);
+		check("a is in [1,P-1] and b is in [0,P-1]",FlightRegistry.a>=1 && FlightRegistry.a<=FlightRegistry.P-1 && FlightRegistry.b>=0 && FlightRegistry.b<=FlightRegistry.P-1);
 		check("P is the prime 2^31-1",FlightRegistry.P==2147483647L);
 		check("encode is order sensitive (AB != BA)",x.encode("AB")!=x.encode("BA"));
 	}
 
-	//runs code while capturing System.out
+	//runs code and captures what it prints
 	static String capture(Runnable r) {
 		PrintStream old=System.out;
 		ByteArrayOutputStream buf=new ByteArrayOutputStream();
@@ -1006,7 +1000,7 @@ public class TestRunner {
 	}
 
 	static void testAnalyzeMultiDay() throws IOException {
-		//two days: 3 flights on day 1, 2 flights on day 2
+		//3 flights on day 1, 2 flights on day 2
 		List<String> rows=new ArrayList<String>();
 		rows.add(row("M1","BEY","CDG","R1",t("09:00"),t("09:05"),1));
 		rows.add(row("M2","BEY","CDG","R1",t("09:10"),t("09:15"),1));
@@ -1022,13 +1016,11 @@ public class TestRunner {
 		check("two days -> 576 buckets",out.contains("buckets: 576"));
 		check("D&C and brute force agree",out.contains("Results match: YES"));
 		check("shows bucket indices",out.contains("Bucket indices:"));
-
-		//the all-zero case is handled the same way by both algorithms and reported as no disruption
+		//all-zero case
 		CommandProcessor cp0=new CommandProcessor();
 		cp0.execute("LOAD \""+writeCsv(rows)+"\"");
 		String zero=cp0.execute("ANALYZE");
 		check("all-zero period: reported as no disruption, results match",zero.contains("No delayed or cancelled") && zero.contains("Results match: YES"));
-
 		ArrayList<Flight> all=new ArrayList<Flight>();
 		Flight a=new Flight("N1","TS","BEY","CDG","R1",day2+10,day2+15,1);
 		a.status="DELAYED";
@@ -1053,8 +1045,7 @@ public class TestRunner {
 		check("SORT_DEMO needs no loaded file",cp.execute("SORT_DEMO").contains("STABLE"));
 	}
 
-	//Fresh-load regression for each official scenario. The expected numbers were produced by the
-	//final program on the unchanged official CSV; they pin the behaviour (the program itself never hardcodes them).
+	//fresh-load regression test, the expected numbers come from the official CSV
 	static void testScenarioRegression() throws IOException {
 		File f=new File("data/airport_flights.csv");
 		if (!f.exists()) {
@@ -1062,7 +1053,7 @@ public class TestRunner {
 			return;
 		}
 		String[] texts=new String[3];
-		for (int round=0;round<2;round++) {              //round 0 = first fresh load, round 1 = reload then repeat
+		for (int round=0;round<2;round++) { //round 0 = first load, round 1 = reload and repeat
 			Scheduler s=new Scheduler();
 			CrisisEngine crisis=new CrisisEngine(s);
 			s.load(f.getPath(),new ArrayList<String>());
@@ -1075,8 +1066,7 @@ public class TestRunner {
 				check("A: R1 has 200-17=183 active flights",s.getRunway("R1").size()==183);
 			}
 			if (round==0) texts[0]=a.toString(); else check("A: second fresh load gives the identical report",texts[0].equals(a.toString()));
-
-			s.load(f.getPath(),new ArrayList<String>());                 //fresh load again: scenarios never chain
+			s.load(f.getPath(),new ArrayList<String>()); //fresh load, scenarios never chain
 			CrisisReport b=crisis.emergencyInsert(new Flight("EM90001","EM","JFK","BOS","R1",
 					TimeUtil.parse("2026-11-27 09:00"),TimeUtil.parse("2026-11-27 09:05"),1));
 			if (round==0) {
@@ -1087,7 +1077,6 @@ public class TestRunner {
 				texts[1]=b.toString();
 			}
 			else check("B: second fresh load gives the identical report",texts[1].equals(b.toString()));
-
 			s.load(f.getPath(),new ArrayList<String>());
 			CrisisReport c=crisis.massCancel(TimeUtil.parse("2026-11-27 14:00"),TimeUtil.parse("2026-11-27 15:00"));
 			if (round==0) {

@@ -1,13 +1,10 @@
-import java.util.Locale;
 import java.util.Random;
 
 //Timing experiments for the report (BENCHMARK command, or java -cp out Benchmarks).
 //Benchmarks measure SPEED; TestRunner checks CORRECTNESS.
 //All data is synthetic and built with a fixed seed (12345), so every run uses the same inputs.
-//Each time is the AVERAGE of several repeats, after warm-up runs that are thrown away
-//(the first runs of Java code are slower because the JIT compiler has not optimized it yet;
-//the warm-up lasts until the code has run at least 3 times and for up to 150 ms).
-//The experiments are named after the modules they test: A hashing, B BSTs, D sorting, F matrices.
+//each time is the average of several repeats, after some warm-up runs
+//the experiments are named after the modules: A hashing, B BSTs, D sorting, F matrices
 public class Benchmarks {
 
 	static final long SEED=12345;
@@ -44,7 +41,7 @@ public class Benchmarks {
 		int repeats=20;
 		s.append("--- Module A: hash lookups vs load factor (table size m=").append(capacity)
 			.append(", ").append(repeats).append(" repeats) ---\n");
-		s.append(String.format(Locale.ROOT,"%-6s %-7s %-16s %-16s %-14s%n","load","n","probes/hit","probes/miss","ns/lookup"));
+		s.append(String.format("%-6s %-7s %-16s %-16s %-14s%n","load","n","probes/hit","probes/miss","ns/lookup"));
 		double[] loads={0.1,0.2,0.3,0.4,0.5};
 		for (double load : loads) {
 			final int n=(int)(load*capacity);
@@ -71,7 +68,7 @@ public class Benchmarks {
 					reg.find(hits[i]);
 				}
 			},repeats);
-			s.append(String.format(Locale.ROOT,"%-6.1f %-7d %-16.3f %-16.3f %-14.1f%n",load,n,probesHit,probesMiss,(double)ns/n));
+			s.append(String.format("%-6.1f %-7d %-16.3f %-16.3f %-14.1f%n",load,n,probesHit,probesMiss,(double)ns/n));
 		}
 		s.append("Expected (linear probing): about (1+1/(1-a))/2 probes per hit and (1+1/(1-a)^2)/2 per miss.\n");
 		s.append("The registry resizes above a=0.5, so higher loads are never reached in normal use.\n");
@@ -85,7 +82,7 @@ public class Benchmarks {
 		StringBuilder s=new StringBuilder();
 		int repeats=10;
 		s.append("--- Module B: BST, sorted vs shuffled insertion order (").append(repeats).append(" repeats) ---\n");
-		s.append(String.format(Locale.ROOT,"%-6s %-9s %-8s %-18s %-18s%n","n","order","height","insert all (ms)","search all (ms)"));
+		s.append(String.format("%-6s %-9s %-8s %-18s %-18s%n","n","order","height","insert all (ms)","search all (ms)"));
 		int[] sizes={500,1000,2000};
 		for (int n : sizes) {
 			Flight[] sorted=new Flight[n];
@@ -118,7 +115,7 @@ public class Benchmarks {
 				tree.search(f);
 			}
 		},repeats);
-		return String.format(Locale.ROOT,"%-6d %-9s %-8d %-18.3f %-18.3f%n",n,label,tree.height(),insertNs/1e6,searchNs/1e6);
+		return String.format("%-6d %-9s %-8d %-18.3f %-18.3f%n",n,label,tree.height(),insertNs/1e6,searchNs/1e6);
 	}
 
 	//Fisher-Yates shuffle on a copy (we write it ourselves instead of using a library)
@@ -144,7 +141,7 @@ public class Benchmarks {
 		StringBuilder s=new StringBuilder();
 		int repeats=10;
 		s.append("--- Module D: counting / radix vs merge sort baseline (").append(repeats).append(" repeats) ---\n");
-		s.append(String.format(Locale.ROOT,"%-8s %-22s %-20s %-24s%n","n","counting by prio (ms)","radix by ID (ms)","merge sort by ID (ms)"));
+		s.append(String.format("%-8s %-22s %-20s %-24s%n","n","counting by prio (ms)","radix by ID (ms)","merge sort by ID (ms)"));
 		int[] sizes={1000,10000,100000};
 		Random rnd=new Random(SEED);
 		for (int n : sizes) {
@@ -157,7 +154,7 @@ public class Benchmarks {
 			long counting=timeNs(()->SortUtil.countingSortByPriority(data,false),repeats);
 			long radix=timeNs(()->SortUtil.radixSortById(data,false),repeats);
 			long merge=timeNs(()->mergeSortById(data),repeats);
-			s.append(String.format(Locale.ROOT,"%-8d %-22.3f %-20.3f %-24.3f%n",n,counting/1e6,radix/1e6,merge/1e6));
+			s.append(String.format("%-8d %-22.3f %-20.3f %-24.3f%n",n,counting/1e6,radix/1e6,merge/1e6));
 		}
 		s.append("Counting sort is O(n+k) with k=3; radix is O(d(n+k)) with d=7 characters, k=128.\n");
 		s.append("Merge sort compares IDs, so it is O(n log n), the lower bound for comparison sorts.\n");
@@ -204,7 +201,7 @@ public class Benchmarks {
 	public static String matrixBenchmark() {
 		StringBuilder s=new StringBuilder();
 		s.append("--- Module F: classical vs Strassen (dense random matrices, entries 1..9; repeats: 10 for n<=128, 5 for n=256, 3 for n=512) ---\n");
-		s.append(String.format(Locale.ROOT,"%-6s %-16s %-24s %-22s %-8s%n","n","classical (ms)",
+		s.append(String.format("%-6s %-16s %-24s %-22s %-8s%n","n","classical (ms)",
 			"Strassen cutoff "+MatrixOps.DEFAULT_CUTOFF+" (ms)","Strassen cutoff 1 (ms)","result"));
 		int[] sizes={16,32,64,128,256,512};
 		for (int n : sizes) {
@@ -216,17 +213,17 @@ public class Benchmarks {
 			String pure="-";
 			if (n<=64) {  //cutoff 1 recurses down to 1x1 blocks: far too slow for big n
 				long ns=timeNs(()->MatrixOps.strassen(A,B,1),repeats);
-				pure=String.format(Locale.ROOT,"%.3f",ns/1e6);
+				pure=String.format("%.3f",ns/1e6);
 			}
 			boolean match=MatrixOps.equal(MatrixOps.classical(A,B),MatrixOps.strassen(A,B,MatrixOps.DEFAULT_CUTOFF));
-			s.append(String.format(Locale.ROOT,"%-6d %-16.3f %-24.3f %-22s %-8s%n",n,classical/1e6,strassen/1e6,pure,match ? "MATCH" : "MISMATCH"));
+			s.append(String.format("%-6d %-16.3f %-24.3f %-22s %-8s%n",n,classical/1e6,strassen/1e6,pure,match ? "MATCH" : "MISMATCH"));
 		}
 		s.append("Strassen does 7 recursive products instead of 8, but pays for many additions and new arrays,\n");
 		s.append("so on small matrices (and with cutoff 1) the classical algorithm wins.\n");
 		return s.toString();
 	}
 
-	//Dense matrix: every entry is 1..9, so the classical algorithm's "skip zero" shortcut never helps it
+	//dense matrix, every entry is 1..9
 	private static long[][] denseMatrix(int n,long seed) {
 		Random rnd=new Random(seed);
 		long[][] m=new long[n][n];
@@ -240,8 +237,7 @@ public class Benchmarks {
 	//timing helper
 	//------------------------------------------------------------------
 
-	//Warms up (at least 3 runs, up to 150 ms) so the JIT compiler has optimized the code, then runs it
-	//'repeats' times and returns the average time in nanoseconds.
+	//warms up first so the JIT has optimized the code, then returns the average time in nanoseconds
 	//A Runnable is just "a piece of code passed as a value": ()->{ ... } is the code to time.
 	private static long timeNs(Runnable r,int repeats) {
 		long warmStart=System.nanoTime();
